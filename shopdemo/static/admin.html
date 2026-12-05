@@ -2,28 +2,55 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>ShopDemo Presenter Fault Control</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 48px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
-    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 24px; }
-    button { padding: 12px 18px; border: 0; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; margin-right: 10px; }
-    .danger { background: #dc2626; color: #fff; }
-    .safe { background: #16a34a; color: #fff; }
-    .status { margin-top: 16px; padding: 10px 12px; border-radius: 6px; background: #f1f5f9; font-weight: 600; }
-    .note { margin-top: 16px; font-size: 13px; color: #475569; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShopDemo — Presenter Fault Control</title>
+  <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body>
-  <div class="card">
-    <h2>ShopDemo — Presenter Fault Panel</h2>
-    <p>Triggers a real CPU-burning loop in <code>report-worker</code> (with simulated API latency coupling).</p>
-    <div>
-      <button class="danger" onclick="startFault()">Start runaway worker</button>
-      <button class="safe" onclick="stopFault()">Stop fault</button>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-6">
+  <div class="max-w-xl w-full bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
+    <div class="px-6 py-5 bg-gradient-to-r from-slate-900 to-indigo-950 border-b border-slate-800 flex items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-xl font-bold tracking-tight text-white">ShopDemo</span>
+          <span class="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-semibold">PRESENTER ONLY</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">Monitored Local App (port 8001) + <code>report-worker</code></p>
+      </div>
+      <span id="pill" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+        HEALTHY
+      </span>
     </div>
-    <div id="status" class="status">Status: ready</div>
-    <p class="note">Presenter-only page on ShopDemo (port 8001). SentinelAI is not notified when you click this.</p>
+
+    <div class="p-6 space-y-5">
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-4 text-sm text-slate-300 space-y-2">
+        <div class="font-semibold text-white">What happens when you click "Start runaway worker":</div>
+        <ul class="list-disc pl-5 space-y-1 text-xs text-slate-300">
+          <li><strong>Real CPU fault:</strong> the <code>report-worker</code> OS subprocess enters a tight math loop consuming ~1 CPU core (10-minute auto-stop safety net).</li>
+          <li><strong>Simulated coupling:</strong> <code>/api/products</code> and <code>/api/checkout</code> latency rises to 1000–1600 ms (~8% errors) so the incident is repeatable.</li>
+          <li><strong>Zero cheating:</strong> SentinelAI is <em>not</em> notified—it must detect the spike from SDK metrics alone.</li>
+        </ul>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button onclick="startFault()" class="w-full py-3.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-red-950/40 transition">
+          Start runaway worker
+        </button>
+        <button onclick="stopFault()" class="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-emerald-950/40 transition">
+          Stop fault
+        </button>
+      </div>
+
+      <div id="status" class="rounded-xl bg-slate-800/80 border border-slate-700 px-4 py-3 text-sm font-mono text-slate-200">
+        Status: ready (report-worker healthy)
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1 border-t border-slate-800">
+        <span>Endpoints: <a href="/health" target="_blank" class="text-blue-400 hover:underline">/health</a> · <a href="/api/products" target="_blank" class="text-blue-400 hover:underline">/api/products</a></span>
+        <span>Keep this tab separate from SentinelAI</span>
+      </div>
+    </div>
   </div>
+
   <script>
     async function startFault() {
       const res = await fetch('/admin/fault/start', {
@@ -33,10 +60,16 @@
       });
       const data = await res.json();
       document.getElementById('status').textContent = 'Status: RUNAWAY WORKER ACTIVE (pid ' + data.worker_pid + ')';
+      const pill = document.getElementById('pill');
+      pill.textContent = 'FAULT ACTIVE';
+      pill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse';
     }
     async function stopFault() {
       await fetch('/admin/fault/stop', { method: 'POST' });
       document.getElementById('status').textContent = 'Status: stopped (healthy)';
+      const pill = document.getElementById('pill');
+      pill.textContent = 'HEALTHY';
+      pill.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
     }
   </script>
 </body>

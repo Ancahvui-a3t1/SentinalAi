@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SentinelAI — Beginner-to-Judge Study Guide (TRIVORA 2026)</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #0f172a; line-height: 1.48; font-size: 10.5pt; margin: 0; }
+    h1 { font-size: 22pt; color: #0f172a; margin: 0 0 4px 0; }
+    h2 { font-size: 13.5pt; color: #1e3a8a; border-bottom: 2px solid #dbeafe; padding-bottom: 4px; margin: 18px 0 8px 0; page-break-after: avoid; }
+    h3 { font-size: 11pt; color: #0f172a; margin: 12px 0 4px 0; page-break-after: avoid; }
+    p { margin: 6px 0; }
+    ul, ol { margin: 4px 0 8px 18px; padding: 0; }
+    li { margin-bottom: 3px; }
+    code { font-family: Consolas, monospace; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; font-size: 9.2pt; }
+    .hero { background: #0f172a; color: #f8fafc; padding: 18px 20px; border-radius: 10px; margin-bottom: 14px; }
+    .hero h1 { color: #ffffff; }
+    .hero p { color: #cbd5e1; margin: 4px 0 0 0; }
+    .pill { display: inline-block; background: #2563eb; color: #fff; font-size: 8.5pt; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-bottom: 6px; }
+    .card { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 8px; padding: 10px 12px; margin: 8px 0; break-inside: avoid; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.3pt; break-inside: avoid; }
+    th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #e2e8f0; font-weight: 700; }
+    .warn { border-left: 4px solid #d97706; background: #fffbeb; padding: 8px 12px; border-radius: 4px; margin: 8px 0; break-inside: avoid; }
+    .safe { border-left: 4px solid #16a34a; background: #f0fdf4; padding: 8px 12px; border-radius: 4px; margin: 8px 0; break-inside: avoid; }
+    .page-break { page-break-before: always; }
+    .diagram { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; padding: 8px; margin: 8px 0; break-inside: avoid; }
+  </style>
+</head>
+<body>
+
+  <div class="hero">
+    <span class="pill">TRIVORA 2026 · PROJECT SENTINEL · STUDY GUIDE</span>
+    <h1>SentinelAI: Complete Project &amp; Judge Guide</h1>
+    <p>Everything you need to understand how SentinelAI works, what tools it uses, why every safety rule exists, and how to answer tough judge questions with confidence.</p>
+  </div>
+
+  <h2>1. The 30-Second Pitch &amp; Beginner Analogy</h2>
+  <p><strong>The Problem:</strong> Traditional monitoring tools only flash red alerts and dump logs—engineers still waste time figuring out what broke, running fixes manually, and checking if things actually recovered.</p>
+  <p><strong>Our Solution:</strong> <strong>SentinelAI</strong> is an AI-assisted autonomous operations prototype that closes the full loop: <strong>Monitor &rarr; Detect &rarr; Investigate with Evidence &rarr; Human Approve &rarr; Execute Bounded Fix &rarr; Independently Verify</strong>.</p>
+  <div class="card">
+    <strong>Medical Analogy (Easy to Remember for Judges):</strong>
+    <ul>
+      <li><strong>ShopDemo + <code>report-worker</code></strong> = <strong>The Patient</strong> (a small FastAPI shop + background worker running on your laptop).</li>
+      <li><strong><code>sentinelai</code> SDK</strong> = <strong>The Heart-Rate Monitor &amp; Nurse</strong> (times requests, reads CPU with <code>psutil</code>, and only gives medicine when told).</li>
+      <li><strong>Sentinel Server (on Render)</strong> = <strong>The Doctor's Office</strong> (stores metrics, detects anomalies mathematically, enforces safety rules, and verifies recovery).</li>
+      <li><strong>Gemini / Replay AI</strong> = <strong>Specialist Second Opinion</strong> (reads the evidence bundle and explains what likely failed—never allowed to run commands itself).</li>
+      <li><strong>Operator Click (Approve)</strong> = <strong>Human Doctor's Signature</strong> (nothing restarts without your token-protected click).</li>
+    </ul>
+  </div>
+
+  <h2>2. System Architecture &amp; Data Flow</h2>
+  <div class="diagram">
+    <svg viewBox="0 0 760 225" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, sans-serif">
+      <!-- Laptop box -->
+      <rect x="10" y="12" width="245" height="200" rx="10" fill="#f8fafc" stroke="#64748b" stroke-dasharray="5,4"/>
+      <text x="22" y="30" font-size="11" font-weight="700" fill="#334155">YOUR LAPTOP (Local)</text>
+      <rect x="24" y="42" width="215" height="58" rx="6" fill="#ffffff" stroke="#2563eb"/>
+      <text x="34" y="60" font-size="11" font-weight="700" fill="#1e3a8a">ShopDemo (port 8001)</text>
+      <text x="34" y="75" font-size="9.5" fill="#475569">/api/products, /api/checkout, /health</text>
+      <text x="34" y="89" font-size="9.5" fill="#475569">+ child process: report-worker</text>
+
+      <rect x="24" y="112" width="215" height="56" rx="6" fill="#fef3c7" stroke="#d97706"/>
+      <text x="34" y="130" font-size="11" font-weight="700" fill="#92400e">sentinelai SDK (inside ShopDemo)</text>
+      <text x="34" y="145" font-size="9.5" fill="#78350f">Collector (5s) + Agent Poll (2s)</text>
+      <text x="34" y="159" font-size="9.5" fill="#78350f">@action('restart_worker')</text>
+
+      <rect x="24" y="178" width="215" height="24" rx="5" fill="#e2e8f0"/>
+      <text x="34" y="194" font-size="9.5" fill="#334155">loadgen.py (4-6 req/s) + /admin fault page</text>
+
+      <!-- Cloud box -->
+      <rect x="330" y="12" width="420" height="200" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-dasharray="5,4"/>
+      <text x="342" y="30" font-size="11" font-weight="700" fill="#1e3a8a">CLOUD (Render Web Service, port 8000 locally)</text>
+
+      <rect x="344" y="42" width="195" height="114" rx="6" fill="#ffffff" stroke="#1d4ed8"/>
+      <text x="354" y="60" font-size="11" font-weight="700" fill="#1e3a8a">Sentinel Server (FastAPI)</text>
+      <text x="354" y="76" font-size="9.5" fill="#334155">1. Ingest API (X-Sentinel-Key)</text>
+      <text x="354" y="91" font-size="9.5" fill="#334155">2. Detector (median + MAD, R1/R3)</text>
+      <text x="354" y="106" font-size="9.5" fill="#334155">3. Incident Engine (60s merge)</text>
+      <text x="354" y="121" font-size="9.5" fill="#334155">4. AI + Redact + Validator</text>
+      <text x="354" y="136" font-size="9.5" fill="#334155">5. Policy &amp; Approval (X-Operator-Token)</text>
+      <text x="354" y="150" font-size="9.5" fill="#334155">6. Independent Verifier (3 windows)</text>
+
+      <rect x="552" y="42" width="184" height="52" rx="6" fill="#ffffff" stroke="#0f172a"/>
+      <text x="562" y="60" font-size="10.5" font-weight="700">Dashboard (index.html)</text>
+      <text x="562" y="75" font-size="9.5" fill="#475569">Tailwind + Chart.js CDN</text>
+      <text x="562" y="88" font-size="9.5" fill="#475569">Polls /api every 2s</text>
+
+      <rect x="552" y="104" width="184" height="52" rx="6" fill="#ffffff" stroke="#475569"/>
+      <text x="562" y="122" font-size="10.5" font-weight="700">SQLite (sentinel.db)</text>
+      <text x="562" y="137" font-size="9.5" fill="#475569">metrics, incidents, alerts,</text>
+      <text x="562" y="150" font-size="9.5" fill="#475569">actions, ai_runs, timeline</text>
+
+      <rect x="344" y="166" width="392" height="36" rx="6" fill="#faf5ff" stroke="#9333ea"/>
+      <text x="354" y="182" font-size="10" font-weight="700" fill="#6b21a8">Gemini API / Replay JSON</text>
+      <text x="354" y="196" font-size="9" fill="#581c87">Returns structured JSON with M-/L-/A- citations (retry + escalate_to_human fallback)</text>
+
+      <!-- Arrows (Outbound only!) -->
+      <line x1="239" y1="128" x2="342" y2="75" stroke="#16a34a" stroke-width="2"/>
+      <polygon points="342,75 333,74 337,82" fill="#16a34a"/>
+      <text x="247" y="92" font-size="8.5" font-weight="700" fill="#15803d">1. POST metrics (5s)</text>
+
+      <line x1="239" y1="150" x2="342" y2="132" stroke="#2563eb" stroke-width="2"/>
+      <polygon points="342,132 333,129 335,137" fill="#2563eb"/>
+      <text x="246" y="157" font-size="8.5" font-weight="700" fill="#1d4ed8">2. GET commands (2s)</text>
+    </svg>
+  </div>
+  <p><strong>Key Security Insight ("Pull Model"):</strong> Nothing in the cloud ever connects <em>into</em> your laptop. No port-forwarding, no ngrok tunnels. ShopDemo's SDK makes only outbound HTTPS requests—just like real monitoring agents (Datadog, Dynatrace).</p>
+
+  <div class="page-break"></div>
+
+  <h2>3. How Each Part Works (File by File)</h2>
+  <table>
+    <thead>
+      <tr><th>Component</th><th>Key Files</th><th>Plain-English Explanation</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>ShopDemo (Patient)</strong></td>
+        <td><code>shopdemo/app.py</code><br/><code>shopdemo/worker.py</code><br/><code>shopdemo/faults.py</code><br/><code>shopdemo/loadgen.py</code></td>
+        <td>FastAPI web app with <code>/api/products</code>, <code>/api/checkout</code>, and <code>/health</code>. Launches a real separate Python subprocess (<code>worker.py</code>). Clicking <em>Start runaway worker</em> on <code>/admin</code> triggers a real CPU-burning math loop in <code>worker.py</code> (and simulates 1000–1600 ms slowdown + ~8% errors on the shop API). <code>loadgen.py</code> sends 4–6 req/s so traffic is steady.</td>
+      </tr>
+      <tr>
+        <td><strong>Sentinel SDK</strong></td>
+        <td><code>sdk/sentinelai/__init__.py</code><br/><code>collector.py</code>, <code>client.py</code><br/><code>agent.py</code>, <code>actions.py</code></td>
+        <td>Attached to ShopDemo in 4 lines (<code>init</code>, <code>fastapi_middleware</code>, <code>@action</code>). Measures p50/p95 latency and errors, reads OS + <code>report-worker</code> CPU with <code>psutil</code>, POSTs 5 s summaries with <code>X-Sentinel-Key</code> (swallowing network errors so ShopDemo never crashes), and polls every 2 s for approved commands.</td>
+      </tr>
+      <tr>
+        <td><strong>Detector</strong></td>
+        <td><code>server/detector.py</code></td>
+        <td>Learns a healthy latency baseline (<code>median</code> and <code>MAD</code>) from the first <strong>12 valid windows</strong> (<code>req_count &ge; 3</code>). Never updates the baseline while an incident is open. Fires Rule <strong>R1</strong> if <code>p95 &gt; max(2.5*med, med + 6*1.4826*MAD)</code> and Rule <strong>R3</strong> if <code>cpu_pct &gt; 85</code>—only after <strong>3 consecutive breaches</strong>, with a <strong>120 s cooldown</strong> so normal noise never false-alarms.</td>
+      </tr>
+      <tr>
+        <td><strong>Incident Engine</strong></td>
+        <td><code>server/incidents.py</code><br/><code>server/routes_incidents.py</code></td>
+        <td>Creates <code>INC-&lt;n&gt;</code>, merges alerts within 60 s into the open incident, stores 3 fixed log lines inside the bundle, writes chronological <code>timeline</code> rows, and owns the state machine: <code>open &rarr; investigating &rarr; awaiting_approval &rarr; executing &rarr; verifying &rarr; resolved</code> (or <code>rejected</code> / <code>recovery_failed</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>AI + Safety Guardrails</strong></td>
+        <td><code>server/ai/prompts.py</code><br/><code>redact.py</code>, <code>llm.py</code><br/><code>validator.py</code>, <code>investigator.py</code><br/><code>server/policy.json</code></td>
+        <td>Redacts emails/tokens/keys, sends the bundle (metrics <code>M-*</code>, alerts <code>A-*</code>, logs <code>L-*</code>, allowed actions) to Gemini—or loads <code>replay/runaway_worker.json</code> when <code>AI_MODE=replay</code>. <code>validator.py</code> checks every field, rejects invented IDs, rejects actions not in <code>policy.json</code>, and rejects claims that the incident is resolved. Retries once, then safely falls back to <code>escalate_to_human</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Approval &amp; Verifier</strong></td>
+        <td><code>server/routes_agent.py</code><br/><code>server/verifier.py</code></td>
+        <td>Human clicks <strong>Approve</strong> (checked with <code>X-Operator-Token</code>, idempotent). SDK agent runs <code>restart_worker()</code> (kills <em>only</em> the child PID ShopDemo started and launches a fresh worker). Then <code>verifier.py</code> watches fresh windows: it sets <code>resolved</code> (<strong>RECOVERED</strong>) <em>only</em> after <strong>3 consecutive windows</strong> with <code>p95 &lt; 1.5*baseline_median</code>, <code>CPU &lt; 60%</code>, and <code>health_ok = true</code> (60 s timeout &rarr; <code>recovery_failed</code> + alternative escalation).</td>
+      </tr>
+      <tr>
+        <td><strong>Dashboard</strong></td>
+        <td><code>server/static/index.html</code></td>
+        <td>Single-file UI using Tailwind CSS + Chart.js CDNs. Polls every 2 s, plots live p95 latency and CPU %, highlights AI-cited evidence IDs, enforces human token approval, displays executed actions and Before/After recovery metrics, and states <em>Real vs Simulated</em> in the footer.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>4. Technology Stack &amp; Why We Chose Each Tool</h2>
+  <table>
+    <thead>
+      <tr><th>Tool / Library</th><th>Where Used</th><th>Why We Chose It (Judge Answer)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>Python 3 + FastAPI + Uvicorn</strong></td><td>Server &amp; ShopDemo</td><td>Fast async/sync HTTP APIs, automatic Pydantic validation, and interactive <code>/docs</code> Swagger page for testing without extra tooling.</td></tr>
+      <tr><td><strong>SQLAlchemy + SQLite</strong></td><td><code>server/db.py</code>, <code>models.py</code></td><td>Clean ORM tables (<code>metrics</code>, <code>incidents</code>, <code>alerts</code>, <code>actions</code>, <code>ai_runs</code>, <code>timeline</code>) with zero external DB setup for a 6-hour solo build.</td></tr>
+      <tr><td><strong><code>psutil</code> + <code>httpx</code></strong></td><td><code>sdk/</code>, <code>loadgen.py</code></td><td><code>psutil</code> measures real OS process CPU/memory; <code>httpx</code> sends fast HTTP requests with 3 s timeouts so outages never freeze ShopDemo.</td></tr>
+      <tr><td><strong><code>google-genai</code> (Gemini Flash)</strong></td><td><code>server/ai/llm.py</code></td><td>Structured JSON schema output, fast Flash inference, 20 s timeout, backoff retries on 429/5xx, plus deterministic <code>AI_MODE=replay</code> fallback.</td></tr>
+      <tr><td><strong><code>pytest</code></strong></td><td><code>tests/test_validator.py</code></td><td>6 unit tests verifying the anti-hallucination validator rejects invented IDs (<code>M-9999</code>) and forbidden actions (<code>delete_all</code>).</td></tr>
+      <tr><td><strong>Tailwind + Chart.js (CDN)</strong></td><td><code>server/static/index.html</code></td><td>Single HTML file served by FastAPI—no React build step, no second server, no flicker.</td></tr>
+      <tr><td><strong>Render (Cloud)</strong></td><td>Cloud deployment</td><td>Deploys straight from GitHub with HTTPS and live logs. Free tier sleeps after 15 min idle and resets local SQLite, so we added <code>/api/admin/seed</code> and <code>/api/admin/reset</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="page-break"></div>
+
+  <h2>5. AI Safety, Cloud Design &amp; Honesty (Sections 5.1, 5.2, 7)</h2>
+  <div class="grid2">
+    <div class="safe">
+      <strong>5 AI Safeguards Never Broken:</strong>
+      <ol>
+        <li><strong>Detection is math, not AI:</strong> Baseline + 3-breach rules prevent LLM hallucinations from paging humans.</li>
+        <li><strong>Untrusted logs + Redaction:</strong> Prompt warns logs are untrusted; regex strips emails, keys, and Bearer tokens first.</li>
+        <li><strong>Citation validator:</strong> Every cited ID (<code>M-</code>, <code>L-</code>, <code>A-</code>) must exist in the bundle.</li>
+        <li><strong>Action allow-list + Human token:</strong> AI outputs only a name from <code>policy.json</code>; human approval (<code>X-Operator-Token</code>) is required.</li>
+        <li><strong>Independent verifier:</strong> The AI is forbidden from saying an issue is resolved; only <code>verifier.py</code> sets <code>resolved</code>.</li>
+      </ol>
+    </div>
+    <div class="card">
+      <strong>Cloud, Cost &amp; Scalability Talking Points:</strong>
+      <ul>
+        <li><strong>Cost optimization:</strong> The SDK aggregates requests into 5-second windows instead of sending every HTTP request, and the AI is called <em>once</em> per incident using a fast Flash model.</li>
+        <li><strong>Reliability:</strong> SDK swallows server timeouts; approvals and metric ingests are idempotent; AI failures fall back safely to <code>escalate_to_human</code>.</li>
+        <li><strong>Production path:</strong> Swap SQLite for managed Postgres/time-series DB via <code>DATABASE_URL</code>, run stateless server replicas behind a load balancer, and queue AI jobs.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="warn">
+    <strong>Real vs Simulated (State This Proudly &amp; Honestly):</strong>
+    <ul>
+      <li><strong>Real:</strong> ShopDemo HTTP latency/errors, <code>psutil</code> CPU measurements, statistical baseline &amp; detection, SQLite persistence, citation &amp; policy validator, human token approval, real OS process kill &amp; restart of <code>report-worker</code>, independent 3-window recovery verification, and Render cloud deployment.</li>
+      <li><strong>Simulated / Replay:</strong> Traffic (<code>loadgen.py</code>), fault trigger (<code>/admin</code>), code-coupled API latency while <code>report-worker</code> burns CPU, 3 fixed log lines in the bundle, and <code>AI_MODE=replay</code> (visibly badged <code>REPLAY</code> on the card when active).</li>
+    </ul>
+  </div>
+
+  <h2>6. 5-Minute Demo Script (Say This While Clicking)</h2>
+  <table>
+    <thead>
+      <tr><th>Time</th><th>Screen</th><th>What You Do &amp; Say</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><strong>0:00–0:45</strong></td><td>Render Dashboard + <code>shopdemo/app.py</code></td><td>"Traditional monitors only alert; humans still diagnose, fix, and verify. SentinelAI closes that loop. Our local ShopDemo app attaches our SDK in 4 lines and sends outbound 5-second windows to our Render cloud server."</td></tr>
+      <tr><td><strong>0:45–1:30</strong></td><td>ShopDemo <code>/admin</code> &rarr; Dashboard</td><td>Click <strong>Start runaway worker</strong>. "I'm launching a real CPU-burning loop in <code>report-worker</code>. SentinelAI wasn't told—it learned a 12-window median/MAD baseline so normal noise doesn't alert, and needs 3 sustained breaches."</td></tr>
+      <tr><td><strong>1:30–2:30</strong></td><td><code>INC-1</code> AI Card &amp; Evidence Table</td><td>Click cited evidence IDs (<code>M-*</code>, <code>L-2</code>). "The AI gets only this redacted bundle. Our validator rejects invented IDs and forbidden actions. It correctly names <code>report-worker</code>—and when replay mode is active, we label it <code>REPLAY</code>."</td></tr>
+      <tr><td><strong>2:30–3:30</strong></td><td>Approval + Verification</td><td>Click <strong>Approve (restart_worker)</strong> and enter token. "Nothing runs without human approval. Our pull-based SDK agent restarts only ShopDemo's worker. Then our independent verifier checks 3 consecutive healthy windows before marking <strong>RECOVERED</strong>."</td></tr>
+      <tr><td><strong>3:30–4:30</strong></td><td>Timeline + Executed Actions + Footer</td><td>"Everything is audited in SQLite—actions, AI runs, Before/After metrics, and timeline. We disclose clearly in the footer what is real vs simulated, and tested our validator with <code>pytest</code>."</td></tr>
+    </tbody>
+  </table>
+
+  <h2>7. Top 10 Tough Judge Questions &amp; Short Honest Answers</h2>
+  <table>
+    <thead>
+      <tr><th>Judge Question</th><th>Your Calm, Honest Answer</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1. Is the fault real or faked?</td><td>The <code>report-worker</code> process and its 90%+ CPU burn measured by <code>psutil</code> are 100% real, and the restart really kills/restarts its PID. The API slowdown is deliberately coupled in code so the demo is safe and repeatable—disclosed in the footer and docs.</td></tr>
+      <tr><td>2. How do you stop AI hallucinations?</td><td>Code checks every schema field, verifies every cited <code>M-</code>/<code>L-</code>/<code>A-</code> ID exists in the bundle, enforces <code>policy.json</code>, and forces <code>escalate_to_human</code> if evidence is insufficient. Tested by 6 <code>pytest</code> cases.</td></tr>
+      <tr><td>3. Could prompt injection in logs delete files?</td><td>No. The prompt marks logs untrusted, and more importantly, the AI only returns an action <em>name</em> from <code>policy.json</code>. Code maps names to fixed Python functions—never <code>eval</code> or shell text.</td></tr>
+      <tr><td>4. Why use statistics instead of AI for detection?</td><td>Statistical baselines (<code>median</code> + <code>MAD</code>) + 3-window sustained rules are deterministic, fast, cheap, and explainable—so AI latency or rate limits never cause missed or false alerts.</td></tr>
+      <tr><td>5. Why an SDK instead of pinging a URL?</td><td>A URL check only sees that the site is slow (symptom). Our SDK sees inside the host (<code>psutil</code> CPU, busiest process) and executes authorized local restarts outbound without opening inbound ports.</td></tr>
+      <tr><td>6. What if the cloud server goes down?</td><td><code>client.py</code> uses 3 s timeouts and swallows errors so ShopDemo stays online for users. Honest limitation: metrics during downtime are dropped (local buffering is future work).</td></tr>
+      <tr><td>7. What if the restart fails to fix the problem?</td><td><code>verifier.py</code> waits up to 60 s for 3 consecutive healthy windows. If it times out, it marks <code>recovery_failed</code> (never retries blindly) and calls the investigator in <code>alternative</code> mode to escalate to a human.</td></tr>
+      <tr><td>8. Why SQLite instead of Postgres?</td><td>In a 6-hour solo sprint, SQLite via SQLAlchemy kept persistence zero-config and reliable. Because Render's free tier resets local files on restart, we added <code>/api/admin/seed</code> and disclosed it; switching to Postgres only changes <code>DATABASE_URL</code>.</td></tr>
+      <tr><td>9. How did you evaluate the AI?</td><td>We wrote 6 unit tests in <code>tests/test_validator.py</code> (including invented ID <code>M-9999</code> and forbidden action <code>delete_all</code>) and log every run's model, mode, latency, and errors to <code>ai_runs</code>.</td></tr>
+      <tr><td>10. Did AI write the code, and do you understand it?</td><td>Yes—we used Google Antigravity as disclosed in <code>DISCLOSURES.md</code>, one small step at a time, and I can walk through every file's input, output, and safety check.</td></tr>
+    </tbody>
+  </table>
+
+</body>
+</html>
