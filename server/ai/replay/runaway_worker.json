@@ -1,0 +1,26 @@
+{
+  "summary": "shop-api p95 latency spiked above baseline while report-worker consumed >90% CPU.",
+  "likely_cause": "report-worker is stuck in a runaway CPU loop, starving host resources for shop-api.",
+  "cause_category": "resource_exhaustion",
+  "confidence": "high",
+  "evidence": [
+    {
+      "id": "M-15",
+      "why": "p95 latency jumped while top_process report-worker hit >85% CPU."
+    },
+    {
+      "id": "A-1",
+      "why": "Sustained detector threshold breach triggered the incident."
+    },
+    {
+      "id": "L-2",
+      "why": "report-worker logged batch start without a completion line."
+    }
+  ],
+  "alternatives": [
+    "escalate_to_human"
+  ],
+  "recommended_action": "restart_worker",
+  "risk": "medium",
+  "verification_plan": "Watch 3 consecutive 5 s windows for p95 < 1.5x baseline and CPU < 60%."
+}

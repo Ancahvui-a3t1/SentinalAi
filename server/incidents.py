@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi import BackgroundTasks
 from sqlalchemy.orm import Session
 
+from server.ai.investigator import investigate
 from server.db import SessionLocal
 from server.models import Alert, Incident, Metric, Timeline
 
@@ -184,7 +185,7 @@ def handle_alert(
     )
 
     if background_tasks is not None:
-        background_tasks.add_task(investigate_stub, inc.id)
+        background_tasks.add_task(investigate, inc.id)
     else:
-        investigate_stub(inc.id)
+        investigate(inc.id)
     return inc

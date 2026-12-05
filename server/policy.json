@@ -1,0 +1,16 @@
+{
+  "actions": {
+    "restart_worker": {
+      "description": "Restart the report-worker process started by ShopDemo",
+      "risk": "medium",
+      "requires_approval": true,
+      "target": "report-worker",
+      "rollback": "Idempotent restart; SDK keeps known-good config; if verification fails, escalate"
+    },
+    "escalate_to_human": {
+      "description": "Take no automatic action; notify a human with the evidence",
+      "risk": "none",
+      "requires_approval": false
+    }
+  }
+}
