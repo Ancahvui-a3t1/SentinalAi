@@ -1,3 +1,7 @@
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 
@@ -192,3 +196,68 @@ def reset_demo(_: None = Depends(require_operator_token), db: Session = Depends(
     db.commit()
     reset_detector_state()
     return {"ok": True, "message": "Demo data reset"}
+
+
+@router.post("/api/admin/seed")
+def seed_demo(_: None = Depends(require_operator_token), db: Session = Depends(get_db)):
+    """Seed one sample incident from fixtures/incident_with_ai.json (e.g. after Render SQLite wipe)."""
+    if db.query(Incident).count() > 0:
+        first = db.query(Incident).order_by(Incident.id.asc()).first()
+        return {"ok": True, "incident_id": f"INC-{first.id}", "seeded": False}
+
+    fixture_path = Path(__file__).resolve().parent.parent / "fixtures" / "incident_with_ai.json"
+    data = json.loads(fixture_path.read_text(encoding="utf-8"))
+    now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    for m in data.get("evidence", {}).get("metrics", []):
+        req_count = 25
+        err_count = int(round(m.get("error_rate", 0.0) * req_count))
+        db.add(
+            Metric(
+                ts=m["ts"],
+                service=m.get("service", "shop-api"),
+                component="web",
+                window_s=5,
+                req_count=req_count,
+                error_count=err_count,
+                p50_ms=round(m["p95_ms"] * 0.6, 1),
+                p95_ms=m["p95_ms"],
+                cpu_pct=m["cpu_pct"],
+                mem_pct=m["mem_pct"],
+                health_ok=m["health_ok"],
+                top_process=m.get("top_process"),
+            )
+        )
+    db.commit()
+
+    inc = Incident(
+        title=data["title"],
+        service=data["service"],
+        status="awaiting_approval",
+        opened_at=now_ts,
+        baseline=data.get("baseline"),
+        bundle=data.get("evidence"),
+        ai=data.get("ai"),
+        fallback=False,
+    )
+    db.add(inc)
+    db.commit()
+    db.refresh(inc)
+
+    for a in data.get("alerts", []):
+        db.add(
+            Alert(
+                incident_id=inc.id,
+                ts=now_ts,
+                rule=a["rule"],
+                service=a["service"],
+                observed=a["observed"],
+                threshold=a["threshold"],
+                baseline=data.get("baseline"),
+                window_ids=a.get("window_ids"),
+            )
+        )
+    for t in data.get("timeline", []):
+        db.add(Timeline(incident_id=inc.id, ts=now_ts, type=t["type"], text=t["text"]))
+    db.commit()
+    return {"ok": True, "incident_id": f"INC-{inc.id}", "seeded": True}

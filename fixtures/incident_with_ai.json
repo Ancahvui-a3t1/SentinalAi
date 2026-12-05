@@ -1,0 +1,111 @@
+{
+  "id": "INC-1",
+  "title": "shop-api: R1 anomaly",
+  "service": "shop-api",
+  "status": "awaiting_approval",
+  "opened_at": "2026-12-05T16:01:15Z",
+  "resolved_at": null,
+  "baseline": {
+    "median": 122.0,
+    "mad": 8.0,
+    "count": 12
+  },
+  "alerts": [
+    {
+      "id": "A-1",
+      "ts": "2026-12-05T16:01:15Z",
+      "rule": "R1",
+      "service": "shop-api",
+      "observed": 1420.0,
+      "threshold": 305.0,
+      "window_ids": ["M-13", "M-14", "M-15"]
+    },
+    {
+      "id": "A-2",
+      "ts": "2026-12-05T16:01:15Z",
+      "rule": "R3",
+      "service": "shop-api",
+      "observed": 96.4,
+      "threshold": 85.0,
+      "window_ids": ["M-13", "M-14", "M-15"]
+    }
+  ],
+  "evidence": {
+    "metrics": [
+      {
+        "id": "M-13",
+        "ts": "2026-12-05T16:01:05Z",
+        "service": "shop-api",
+        "p95_ms": 1310.0,
+        "error_rate": 0.08,
+        "cpu_pct": 94.2,
+        "mem_pct": 56.0,
+        "health_ok": true,
+        "top_process": { "name": "report-worker", "pid": 5678, "cpu_pct": 94.2 }
+      },
+      {
+        "id": "M-14",
+        "ts": "2026-12-05T16:01:10Z",
+        "service": "shop-api",
+        "p95_ms": 1380.0,
+        "error_rate": 0.09,
+        "cpu_pct": 95.8,
+        "mem_pct": 57.1,
+        "health_ok": true,
+        "top_process": { "name": "report-worker", "pid": 5678, "cpu_pct": 95.8 }
+      },
+      {
+        "id": "M-15",
+        "ts": "2026-12-05T16:01:15Z",
+        "service": "shop-api",
+        "p95_ms": 1420.0,
+        "error_rate": 0.08,
+        "cpu_pct": 96.4,
+        "mem_pct": 57.5,
+        "health_ok": true,
+        "top_process": { "name": "report-worker", "pid": 5678, "cpu_pct": 96.4 }
+      }
+    ],
+    "logs": [
+      { "id": "L-1", "ts": "2026-12-05T16:01:15Z", "service": "shop-api", "level": "INFO", "msg": "GET /api/products slow response (>1000ms)" },
+      { "id": "L-2", "ts": "2026-12-05T16:01:15Z", "service": "report-worker", "level": "INFO", "msg": "report batch started" },
+      { "id": "L-3", "ts": "2026-12-05T16:01:15Z", "service": "shop-api", "level": "WARNING", "msg": "POST /api/checkout upstream timeout" }
+    ]
+  },
+  "ai": {
+    "summary": "shop-api p95 latency spiked to 1420 ms while report-worker consumed 96.4% CPU.",
+    "likely_cause": "report-worker is stuck in a CPU-heavy batch loop, starving host resources for shop-api.",
+    "cause_category": "resource_exhaustion",
+    "confidence": "high",
+    "evidence": [
+      { "id": "M-15", "why": "p95 latency reached 1420 ms and top_process report-worker hit 96.4% CPU." },
+      { "id": "A-2", "why": "Sustained R3 CPU breach (>85%) across 3 consecutive windows." },
+      { "id": "L-2", "why": "report-worker logged batch start without completion." }
+    ],
+    "alternatives": ["escalate_to_human"],
+    "recommended_action": "restart_worker",
+    "risk": "medium",
+    "verification_plan": "Check 3 consecutive 5 s windows for p95 < 1.5x baseline and CPU < 60%.",
+    "fallback": false,
+    "model": "gemini-2.5-flash",
+    "mode": "replay"
+  },
+  "proposal": {
+    "action": "restart_worker",
+    "risk": "medium",
+    "reason": "report-worker is stuck in a CPU-heavy batch loop, starving host resources for shop-api.",
+    "verification_plan": "Check 3 consecutive 5 s windows for p95 < 1.5x baseline and CPU < 60%."
+  },
+  "actions": [],
+  "verification": {
+    "before": null,
+    "after": null,
+    "windows_ok": 0,
+    "result": null
+  },
+  "timeline": [
+    { "ts": "2026-12-05T16:01:15Z", "type": "incident_opened", "text": "Incident INC-1 opened from R1 alert A-1 (observed=1420.0, threshold=305.0)" },
+    { "ts": "2026-12-05T16:01:16Z", "type": "alert_merged", "text": "Merged alert A-2 (R3 on shop-api) into INC-1" },
+    { "ts": "2026-12-05T16:01:18Z", "type": "awaiting_approval", "text": "AI proposed restart_worker; awaiting human approval" }
+  ]
+}

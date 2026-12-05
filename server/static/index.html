@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelAI Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .cite-highlight { background-color: #fef3c7 !important; transition: background-color 0.4s; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-slate-900 text-white px-6 py-4 shadow">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <span class="text-2xl font-bold tracking-tight">SentinelAI</span>
+        <span id="conn-badge" class="text-xs px-2.5 py-1 rounded-full bg-emerald-600 font-semibold">LIVE API</span>
+      </div>
+      <div class="flex items-center gap-3 text-sm">
+        <button onclick="toggleFixtures()" id="fixture-btn" class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 font-medium">
+          USE_FIXTURES: OFF
+        </button>
+        <span id="last-poll" class="text-slate-300 text-xs">Polling every 2 s</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-6 py-6 flex-1 space-y-6">
+    <!-- Open incidents alert banner -->
+    <div id="open-banner" class="hidden bg-red-600 text-white rounded-xl p-4 shadow flex flex-wrap items-center justify-between gap-3">
+      <div class="font-semibold text-base" id="open-banner-text">Open incident detected</div>
+      <button onclick="selectFirstOpen()" class="bg-white text-red-700 font-bold px-4 py-1.5 rounded-lg text-sm hover:bg-red-50">
+        Inspect Incident
+      </button>
+    </div>
+
+    <!-- Top row: service card + live p95 chart -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div id="service-cards" class="space-y-4">
+        <div class="bg-white rounded-xl p-5 shadow border border-slate-200">
+          <div class="text-slate-500 text-sm">Waiting for service metrics...</div>
+        </div>
+      </div>
+      <div class="lg:col-span-2 bg-white rounded-xl p-5 shadow border border-slate-200">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-bold text-slate-800">shop-api — Live p95 Latency (ms)</h2>
+          <span class="text-xs text-slate-500">5-second windows</span>
+        </div>
+        <div class="h-56">
+          <canvas id="latency-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom row: incidents list + selected incident detail -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Incidents list -->
+      <div class="bg-white rounded-xl p-5 shadow border border-slate-200">
+        <h2 class="text-lg font-bold text-slate-800 mb-3">Incidents</h2>
+        <div id="incidents-list" class="space-y-2 text-sm text-slate-600">
+          No incidents yet.
+        </div>
+      </div>
+
+      <!-- Incident detail card -->
+      <div id="incident-detail" class="lg:col-span-2 bg-white rounded-xl p-6 shadow border border-slate-200 space-y-6">
+        <p class="text-slate-500 text-sm">Select an incident on the left (or wait for an anomaly) to inspect timeline, evidence, AI diagnosis, and approval controls.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bg-slate-200 text-slate-700 text-xs px-6 py-3 border-t border-slate-300">
+    <div class="max-w-7xl mx-auto">
+      <strong>Real vs Simulated:</strong>
+      Real: collected latency/CPU metrics (psutil), statistical baseline detection, Gemini/validated diagnosis, human operator approval, real worker process restart, independent verification.
+      Simulated: loadgen traffic, runaway fault trigger, and CPU-to-API latency coupling.
+    </div>
+  </footer>
+
+  <script>
+    // Toggle USE_FIXTURES = true to preview UI offline from fixtures/incident_with_ai.json
+    let USE_FIXTURES = false;
+    let selectedIncidentId = null;
+    let operatorToken = null;
+    let actionSubmitted = false;
+    let chart = null;
+
+    const FIXTURE_DATA = {
+      id: "INC-1",
+      title: "shop-api: R1 anomaly",
+      service: "shop-api",
+      status: "awaiting_approval",
+      opened_at: "2026-12-05T16:01:15Z",
+      alerts: [
+        { id: "A-1", rule: "R1", service: "shop-api", observed: 1420, threshold: 305 },
+        { id: "A-2", rule: "R3", service: "shop-api", observed: 96.4, threshold: 85 }
+      ],
+      evidence: {
+        metrics: [
+          { id: "M-13", ts: "2026-12-05T16:01:05Z", p95_ms: 1310, error_rate: 0.08, cpu_pct: 94.2, health_ok: true, top_process: { name: "report-worker", cpu_pct: 94.2 } },
+          { id: "M-14", ts: "2026-12-05T16:01:10Z", p95_ms: 1380, error_rate: 0.09, cpu_pct: 95.8, health_ok: true, top_process: { name: "report-worker", cpu_pct: 95.8 } },
+          { id: "M-15", ts: "2026-12-05T16:01:15Z", p95_ms: 1420, error_rate: 0.08, cpu_pct: 96.4, health_ok: true, top_process: { name: "report-worker", cpu_pct: 96.4 } }
+        ],
+        logs: [
+          { id: "L-1", ts: "2026-12-05T16:01:15Z", service: "shop-api", level: "INFO", msg: "GET /api/products slow response (>1000ms)" },
+          { id: "L-2", ts: "2026-12-05T16:01:15Z", service: "report-worker", level: "INFO", msg: "report batch started" },
+          { id: "L-3", ts: "2026-12-05T16:01:15Z", service: "shop-api", level: "WARNING", msg: "POST /api/checkout upstream timeout" }
+        ]
+      },
+      ai: {
+        summary: "shop-api p95 latency spiked to 1420 ms while report-worker consumed 96.4% CPU.",
+        likely_cause: "report-worker is stuck in a CPU-heavy batch loop, starving host resources for shop-api.",
+        cause_category: "resource_exhaustion",
+        confidence: "high",
+        evidence: [
+          { id: "M-15", why: "p95 latency reached 1420 ms and report-worker hit 96.4% CPU." },
+          { id: "A-2", why: "Sustained R3 CPU breach (>85%) across 3 windows." },
+          { id: "L-2", why: "report-worker logged batch start without completion." }
+        ],
+        alternatives: ["escalate_to_human"],
+        recommended_action: "restart_worker",
+        risk: "medium",
+        verification_plan: "Check 3 consecutive 5 s windows for p95 < 1.5x baseline and CPU < 60%.",
+        mode: "replay",
+        model: "gemini-2.5-flash"
+      },
+      proposal: {
+        action: "restart_worker",
+        risk: "medium",
+        reason: "report-worker is stuck in a CPU-heavy batch loop.",
+        verification_plan: "Check 3 consecutive 5 s windows for p95 < 1.5x baseline and CPU < 60%."
+      },
+      verification: { before: null, after: null, windows_ok: 0, result: null },
+      timeline: [
+        { ts: "2026-12-05T16:01:15Z", type: "incident_opened", text: "Incident INC-1 opened from R1 alert A-1" },
+        { ts: "2026-12-05T16:01:16Z", type: "alert_merged", text: "Merged alert A-2 (R3) into INC-1" },
+        { ts: "2026-12-05T16:01:18Z", type: "awaiting_approval", text: "AI proposed restart_worker; awaiting human approval" }
+      ]
+    };
+
+    function statusBadge(status) {
+      const colors = {
+        healthy: "bg-emerald-100 text-emerald-800",
+        resolved: "bg-emerald-100 text-emerald-800",
+        warning: "bg-amber-100 text-amber-800",
+        awaiting_approval: "bg-amber-100 text-amber-800",
+        investigating: "bg-blue-100 text-blue-800",
+        executing: "bg-indigo-100 text-indigo-800",
+        verifying: "bg-indigo-100 text-indigo-800",
+        critical: "bg-red-100 text-red-800",
+        recovery_failed: "bg-red-100 text-red-800",
+        rejected: "bg-slate-200 text-slate-700"
+      };
+      return `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase ${colors[status] || 'bg-slate-100 text-slate-700'}">${status}</span>`;
+    }
+
+    function toggleFixtures() {
+      USE_FIXTURES = !USE_FIXTURES;
+      document.getElementById("fixture-btn").textContent = `USE_FIXTURES: ${USE_FIXTURES ? "ON" : "OFF"}`;
+      document.getElementById("conn-badge").textContent = USE_FIXTURES ? "FIXTURES" : "LIVE API";
+      document.getElementById("conn-badge").className = `text-xs px-2.5 py-1 rounded-full font-semibold ${USE_FIXTURES ? "bg-amber-500" : "bg-emerald-600"}`;
+      pollAll();
+    }
+
+    function initChart() {
+      const ctx = document.getElementById("latency-chart").getContext("2d");
+      chart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: [],
+          datasets: [{
+            label: "p95 Latency (ms)",
+            data: [],
+            borderColor: "#2563eb",
+            backgroundColor: "rgba(37, 99, 235, 0.12)",
+            fill: true,
+            tension: 0.25,
+            pointRadius: 3
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          scales: { y: { beginAtZero: true } }
+        }
+      });
+    }
+
+    function updateChart(metrics) {
+      if (!chart) initChart();
+      const recent = metrics.slice(-40);
+      chart.data.labels = recent.map(m => (m.ts || "").slice(11, 19));
+      chart.data.datasets[0].data = recent.map(m => m.p95_ms);
+      chart.update("none");
+    }
+
+    function renderServices(services) {
+      const el = document.getElementById("service-cards");
+      el.innerHTML = services.map(s => `
+        <div class="bg-white rounded-xl p-5 shadow border border-slate-200 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold">${s.name}</h3>
+            ${statusBadge(s.status)}
+          </div>
+          <div class="grid grid-cols-2 gap-3 text-sm">
+            <div class="bg-slate-50 p-2.5 rounded">
+              <div class="text-slate-500 text-xs">p95 Latency</div>
+              <div class="text-xl font-bold">${Math.round(s.p95_ms)} ms</div>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded">
+              <div class="text-slate-500 text-xs">CPU %</div>
+              <div class="text-xl font-bold">${Number(s.cpu_pct).toFixed(1)}%</div>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded">
+              <div class="text-slate-500 text-xs">Error Rate</div>
+              <div class="text-base font-bold">${(s.error_rate * 100).toFixed(1)}%</div>
+            </div>
+            <div class="bg-slate-50 p-2.5 rounded">
+              <div class="text-slate-500 text-xs">Health</div>
+              <div class="text-base font-bold">${s.health_ok ? "OK" : "FAIL"}</div>
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    function renderBanner(openIncidents) {
+      const banner = document.getElementById("open-banner");
+      if (!openIncidents || openIncidents.length === 0) {
+        banner.classList.add("hidden");
+        return;
+      }
+      banner.classList.remove("hidden");
+      const first = openIncidents[0];
+      document.getElementById("open-banner-text").textContent =
+        `${openIncidents.length} Open Incident(s): ${first.id} — ${first.title} (${first.status})`;
+      banner.dataset.firstId = first.id;
+    }
+
+    function selectFirstOpen() {
+      const id = document.getElementById("open-banner").dataset.firstId;
+      if (id) selectIncident(id);
+    }
+
+    function renderIncidentsList(incidents) {
+      const el = document.getElementById("incidents-list");
+      if (!incidents || incidents.length === 0) {
+        el.innerHTML = `<p class="text-slate-500">No incidents yet.</p>`;
+        return;
+      }
+      el.innerHTML = incidents.map(inc => `
+        <button onclick="selectIncident('${inc.id}')"
+          class="w-full text-left p-3 rounded-lg border transition ${selectedIncidentId === inc.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'}">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-900">${inc.id}</span>
+            ${statusBadge(inc.status)}
+          </div>
+          <div class="text-xs text-slate-600 mt-1">${inc.title}</div>
+          <div class="text-xs text-slate-400 mt-0.5">${(inc.opened_at || '').slice(11, 19)} UTC</div>
+        </button>
+      `).join("");
+    }
+
+    function jumpToEvidence(evId) {
+      const row = document.getElementById(`ev-${evId}`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("cite-highlight");
+      setTimeout(() => row.classList.remove("cite-highlight"), 2000);
+    }
+
+    async function selectIncident(id) {
+      selectedIncidentId = id;
+      actionSubmitted = false;
+      await loadIncidentDetail();
+    }
+
+    async function sendDecision(kind) {
+      if (!selectedIncidentId || actionSubmitted) return;
+      if (!operatorToken) {
+        operatorToken = window.prompt("Enter OPERATOR_TOKEN (kept in memory only):");
+        if (!operatorToken) return;
+      }
+      actionSubmitted = true;
+      const btnWrap = document.getElementById("approval-buttons");
+      if (btnWrap) btnWrap.innerHTML = `<span class="text-sm font-semibold text-indigo-700">Waiting for agent...</span>`;
+
+      try {
+        const res = await fetch(`/api/incidents/${selectedIncidentId}/${kind}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Operator-Token": operatorToken },
+          body: JSON.stringify({ action: "restart_worker" })
+        });
+        if (res.status === 401) {
+          operatorToken = null;
+          actionSubmitted = false;
+          alert("Wrong OPERATOR_TOKEN (401). Try again.");
+        } else if (!res.ok) {
+          actionSubmitted = false;
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || `Request returned HTTP ${res.status}`);
+        }
+      } catch (e) {
+        actionSubmitted = false;
+        alert("Network error sending decision.");
+      }
+      await pollAll();
+    }
+
+    function renderIncidentDetail(inc) {
+      const el = document.getElementById("incident-detail");
+      if (!inc) return;
+
+      const ai = inc.ai || {};
+      const citedSet = new Set((ai.evidence || []).map(e => e.id));
+      const showReplay = ai.mode === "replay" || ai.mode === "stub";
+      const showVerify = ["executing", "verifying", "resolved", "recovery_failed"].includes(inc.status);
+      const ver = inc.verification || {};
+
+      el.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
+          <div>
+            <h2 class="text-xl font-bold">${inc.id} — ${inc.title}</h2>
+            <div class="text-xs text-slate-500">Service: ${inc.service} | Opened: ${inc.opened_at}</div>
+          </div>
+          ${statusBadge(inc.status)}
+        </div>
+
+        ${inc.ai ? `
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <h3 class="font-bold text-slate-800">AI Diagnosis</h3>
+              <span class="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded font-semibold">AI suggestion, not an order</span>
+              ${showReplay ? `<span class="text-xs bg-amber-200 text-amber-900 px-2 py-0.5 rounded font-bold">${ai.mode.toUpperCase()}</span>` : ""}
+            </div>
+            <span class="text-xs font-semibold text-slate-600">Confidence: ${ai.confidence || "unknown"}</span>
+          </div>
+          <p class="text-sm text-slate-800"><strong>Summary:</strong> ${ai.summary || ""}</p>
+          <p class="text-sm text-slate-700"><strong>Likely cause:</strong> ${ai.likely_cause || ""}</p>
+          <div class="flex flex-wrap gap-2">
+            ${(ai.evidence || []).map(ev => `
+              <button onclick="jumpToEvidence('${ev.id}')" class="text-xs bg-amber-100 hover:bg-amber-200 text-amber-900 px-2.5 py-1 rounded font-semibold">
+                ${ev.id}: ${ev.why}
+              </button>
+            `).join("")}
+          </div>
+          <div class="text-xs text-slate-500">Model: ${ai.model || "n/a"} | Risk: ${ai.risk || "medium"} | Alternatives: ${(ai.alternatives || []).join(", ") || "none"}</div>
+        </div>` : `<div class="text-sm text-blue-700 font-medium">AI investigation running...</div>`}
+
+        ${inc.proposal && inc.status === "awaiting_approval" ? `
+        <div class="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
+          <h3 class="font-bold text-slate-900">Proposed Action: <code>${inc.proposal.action}</code></h3>
+          <p class="text-sm text-slate-700">${inc.proposal.reason || ""}</p>
+          <p class="text-xs text-slate-600"><strong>Verification plan:</strong> ${inc.proposal.verification_plan || ""}</p>
+          <div id="approval-buttons" class="flex gap-3 pt-1">
+            ${actionSubmitted
+              ? `<span class="text-sm font-semibold text-indigo-700">Waiting for agent...</span>`
+              : `<button onclick="sendDecision('approve')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-sm">Approve (${inc.proposal.action})</button>
+                 <button onclick="sendDecision('reject')" class="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded-lg text-sm">Reject</button>`}
+          </div>
+        </div>` : ""}
+
+        ${showVerify ? `
+        <div class="border border-slate-200 rounded-xl p-4 space-y-3 bg-slate-50">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-slate-800">Independent Verification</h3>
+            ${ver.result === "RECOVERED"
+              ? `<span class="px-3 py-1 rounded-lg bg-emerald-600 text-white font-bold text-sm">RECOVERED</span>`
+              : ver.result === "RECOVERY_FAILED"
+              ? `<span class="px-3 py-1 rounded-lg bg-red-600 text-white font-bold text-sm">RECOVERY FAILED</span>`
+              : `<span class="text-xs font-semibold text-indigo-700">Healthy windows: ${ver.windows_ok || 0} of 3</span>`}
+          </div>
+          ${ver.before && ver.after ? `
+          <div class="grid grid-cols-2 gap-4 text-sm">
+            <div class="bg-white p-3 rounded border">
+              <div class="text-xs text-slate-500 font-semibold">BEFORE (Peak)</div>
+              <div>p95: ${ver.before.p95_ms} ms | CPU: ${ver.before.cpu_pct}%</div>
+            </div>
+            <div class="bg-white p-3 rounded border">
+              <div class="text-xs text-slate-500 font-semibold">AFTER (Latest)</div>
+              <div>p95: ${ver.after.p95_ms} ms | CPU: ${ver.after.cpu_pct}%</div>
+            </div>
+          </div>` : ""}
+        </div>` : ""}
+
+        <!-- Timeline -->
+        <div>
+          <h3 class="font-bold text-slate-800 mb-2">Timeline</h3>
+          <div class="border-l-2 border-slate-300 pl-4 space-y-2">
+            ${(inc.timeline || []).map(t => `
+              <div class="text-sm">
+                <span class="text-xs text-slate-400 font-mono">${(t.ts || "").slice(11, 19)}</span>
+                <span class="font-semibold text-slate-700">[${t.type}]</span>
+                <span class="text-slate-700">${t.text}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+
+        <!-- Evidence Table -->
+        <div>
+          <h3 class="font-bold text-slate-800 mb-2">Evidence Table (Highlighted = cited by AI)</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border border-slate-200">
+              <thead class="bg-slate-100 text-left">
+                <tr>
+                  <th class="p-2 border-b">ID</th>
+                  <th class="p-2 border-b">Time</th>
+                  <th class="p-2 border-b">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${(inc.alerts || []).map(a => `
+                  <tr id="ev-${a.id}" class="${citedSet.has(a.id) ? 'bg-amber-50 font-semibold' : ''}">
+                    <td class="p-2 border-b font-mono">${a.id}</td>
+                    <td class="p-2 border-b font-mono">${(a.ts || '').slice(11, 19)}</td>
+                    <td class="p-2 border-b">Alert ${a.rule}: observed=${a.observed} (threshold=${a.threshold})</td>
+                  </tr>
+                `).join("")}
+                ${(inc.evidence?.metrics || []).map(m => `
+                  <tr id="ev-${m.id}" class="${citedSet.has(m.id) ? 'bg-amber-50 font-semibold' : ''}">
+                    <td class="p-2 border-b font-mono">${m.id}</td>
+                    <td class="p-2 border-b font-mono">${(m.ts || '').slice(11, 19)}</td>
+                    <td class="p-2 border-b">p95=${m.p95_ms} ms | CPU=${m.cpu_pct}% | top=${m.top_process?.name || 'n/a'}</td>
+                  </tr>
+                `).join("")}
+                ${(inc.evidence?.logs || []).map(l => `
+                  <tr id="ev-${l.id}" class="${citedSet.has(l.id) ? 'bg-amber-50 font-semibold' : ''}">
+                    <td class="p-2 border-b font-mono">${l.id}</td>
+                    <td class="p-2 border-b font-mono">${(l.ts || '').slice(11, 19)}</td>
+                    <td class="p-2 border-b">[${l.service}] ${l.msg}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    async function loadIncidentDetail() {
+      if (!selectedIncidentId) return;
+      if (USE_FIXTURES) {
+        renderIncidentDetail(FIXTURE_DATA);
+        return;
+      }
+      const res = await fetch(`/api/incidents/${selectedIncidentId}`);
+      if (res.ok) renderIncidentDetail(await res.json());
+    }
+
+    async function pollAll() {
+      try {
+        if (USE_FIXTURES) {
+          renderServices([{
+            name: "shop-api",
+            status: "critical",
+            p95_ms: 1420,
+            error_rate: 0.08,
+            cpu_pct: 96.4,
+            health_ok: true
+          }]);
+          updateChart([
+            { ts: "2026-12-05T16:00:45Z", p95_ms: 118 },
+            { ts: "2026-12-05T16:00:50Z", p95_ms: 124 },
+            { ts: "2026-12-05T16:00:55Z", p95_ms: 121 },
+            { ts: "2026-12-05T16:01:05Z", p95_ms: 1310 },
+            { ts: "2026-12-05T16:01:10Z", p95_ms: 1380 },
+            { ts: "2026-12-05T16:01:15Z", p95_ms: 1420 }
+          ]);
+          const list = [{ id: "INC-1", title: FIXTURE_DATA.title, status: FIXTURE_DATA.status, opened_at: FIXTURE_DATA.opened_at }];
+          renderBanner(list);
+          renderIncidentsList(list);
+          if (!selectedIncidentId) selectedIncidentId = "INC-1";
+          renderIncidentDetail(FIXTURE_DATA);
+          return;
+        }
+
+        const [ovRes, metRes, incRes] = await Promise.all([
+          fetch("/api/overview"),
+          fetch("/api/services/shop-api/metrics?minutes=10"),
+          fetch("/api/incidents")
+        ]);
+
+        if (ovRes.ok) {
+          const ov = await ovRes.json();
+          renderServices(ov.services || []);
+          renderBanner(ov.open_incidents || []);
+        }
+        if (metRes.ok) updateChart(await metRes.json());
+        if (incRes.ok) {
+          const list = await incRes.json();
+          if (!selectedIncidentId && list.length > 0) selectedIncidentId = list[0].id;
+          renderIncidentsList(list);
+        }
+        await loadIncidentDetail();
+        document.getElementById("last-poll").textContent = "Updated " + new Date().toLocaleTimeString();
+      } catch (err) {
+        console.error("Poll error:", err);
+      }
+    }
+
+    initChart();
+    pollAll();
+    setInterval(pollAll, 2000);
+  </script>
+</body>
+</html>
