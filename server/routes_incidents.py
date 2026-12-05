@@ -9,7 +9,9 @@ from server.db import get_db
 from server.detector import reset_detector_state
 from server.incidents import OPEN_STATUSES
 from server.models import Action, AIRun, Alert, Incident, Metric, Timeline
+from server.schemas import ApproveRequest
 from server.settings import OPERATOR_TOKEN
+from server.verifier import reset_verifier_state
 
 router = APIRouter()
 
@@ -184,9 +186,97 @@ def get_incident(incident_id: str, db: Session = Depends(get_db)):
     }
 
 
+@router.post("/api/incidents/{incident_id}/approve")
+def approve_incident(
+    incident_id: str,
+    payload: ApproveRequest | None = None,
+    _: None = Depends(require_operator_token),
+    db: Session = Depends(get_db),
+):
+    """Idempotently approve an allow-listed action and queue it for the SDK agent."""
+    num_id = _parse_incident_id(incident_id)
+    inc = db.query(Incident).filter(Incident.id == num_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if inc.status == "rejected":
+        raise HTTPException(status_code=409, detail="Incident was rejected")
+
+    action_name = (payload.action if payload else None) or "restart_worker"
+    policy_path = Path(__file__).resolve().parent / "policy.json"
+    policy = json.loads(policy_path.read_text(encoding="utf-8"))
+    if action_name not in policy.get("actions", {}):
+        raise HTTPException(status_code=400, detail=f"Action '{action_name}' is not allow-listed")
+
+    existing = (
+        db.query(Action)
+        .filter(Action.incident_id == inc.id, Action.status.in_(["approved", "running", "ok"]))
+        .first()
+    )
+    if existing or inc.status in {"executing", "verifying", "resolved"}:
+        return {
+            "ok": True,
+            "status": inc.status,
+            "command_id": existing.id if existing else None,
+            "idempotent": True,
+        }
+
+    now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    act = Action(
+        incident_id=inc.id,
+        action=action_name,
+        status="approved",
+        approved_by="operator",
+        created_at=now_ts,
+    )
+    db.add(act)
+    inc.status = "executing"
+    db.add(
+        Timeline(
+            incident_id=inc.id,
+            ts=now_ts,
+            type="executing",
+            text=f"Operator approved {action_name}; command queued for SDK agent",
+        )
+    )
+    db.commit()
+    db.refresh(act)
+    return {"ok": True, "status": inc.status, "command_id": act.id}
+
+
+@router.post("/api/incidents/{incident_id}/reject")
+def reject_incident(
+    incident_id: str,
+    _: None = Depends(require_operator_token),
+    db: Session = Depends(get_db),
+):
+    """Idempotently reject the proposed action and close the incident."""
+    num_id = _parse_incident_id(incident_id)
+    inc = db.query(Incident).filter(Incident.id == num_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if inc.status == "rejected":
+        return {"ok": True, "status": "rejected", "idempotent": True}
+
+    now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.add(
+        Action(
+            incident_id=inc.id,
+            action=(inc.ai or {}).get("recommended_action", "restart_worker"),
+            status="rejected",
+            approved_by="operator",
+            created_at=now_ts,
+        )
+    )
+    inc.status = "rejected"
+    inc.resolved_at = now_ts
+    db.add(Timeline(incident_id=inc.id, ts=now_ts, type="rejected", text="Operator rejected proposed action"))
+    db.commit()
+    return {"ok": True, "status": "rejected"}
+
+
 @router.post("/api/admin/reset")
 def reset_demo(_: None = Depends(require_operator_token), db: Session = Depends(get_db)):
-    """Clear all demo tables and detector state for a clean test run."""
+    """Clear all demo tables and detector/verifier state for a clean test run."""
     db.query(Timeline).delete()
     db.query(AIRun).delete()
     db.query(Action).delete()
@@ -195,6 +285,7 @@ def reset_demo(_: None = Depends(require_operator_token), db: Session = Depends(
     db.query(Metric).delete()
     db.commit()
     reset_detector_state()
+    reset_verifier_state()
     return {"ok": True, "message": "Demo data reset"}
 
 

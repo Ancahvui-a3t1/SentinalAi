@@ -6,6 +6,7 @@ from server.detector import evaluate_window
 from server.models import Metric
 from server.schemas import IngestMetricResponse, MetricIn, MetricOut
 from server.settings import SENTINEL_API_KEY
+from server.verifier import evaluate_verification
 
 router = APIRouter()
 
@@ -49,6 +50,7 @@ def ingest_metrics(
     db.add(row)
     db.commit()
     db.refresh(row)
+    evaluate_verification(db, row, background_tasks)
     evaluate_window(db, row, background_tasks)
     return {"id": f"M-{row.id}"}
 

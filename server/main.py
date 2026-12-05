@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from server.db import get_db, init_db
+from server.routes_agent import router as agent_router
 from server.routes_incidents import router as incidents_router
 from server.routes_ingest import router as ingest_router
 
@@ -21,6 +22,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="SentinelAI Server", lifespan=lifespan)
 app.include_router(ingest_router)
 app.include_router(incidents_router)
+app.include_router(agent_router)
 
 
 @app.get("/api/health")

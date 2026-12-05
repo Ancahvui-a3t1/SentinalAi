@@ -55,3 +55,16 @@ class IncidentSummary(BaseModel):
     resolved_at: str | None = None
     action: str | None = None
     result: str | None = None
+
+
+class ApproveRequest(BaseModel):
+    """Request body for POST /api/incidents/{id}/approve."""
+
+    action: str = "restart_worker"
+
+
+class CommandResultIn(BaseModel):
+    """Payload posted by the SDK agent after executing a command."""
+
+    ok: bool
+    detail: str = ""
