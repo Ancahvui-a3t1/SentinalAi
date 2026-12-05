@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: sentinelai-server
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn server.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATABASE_URL
+        value: sqlite:///./sentinel.db
+      - key: AI_MODE
+        value: replay
+      - key: LLM_MODEL
+        value: gemini-2.5-flash
+      - key: SENTINEL_API_KEY
+        sync: false
+      - key: OPERATOR_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

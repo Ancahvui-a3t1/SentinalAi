@@ -1,0 +1,18 @@
+{
+  "service": "shop-api",
+  "component": "web",
+  "ts": "2026-12-05T16:01:00Z",
+  "window_s": 5,
+  "req_count": 22,
+  "error_count": 2,
+  "p50_ms": 820.0,
+  "p95_ms": 1400.0,
+  "cpu_pct": 96.0,
+  "mem_pct": 58.0,
+  "health_ok": true,
+  "top_process": {
+    "name": "report-worker",
+    "pid": 5678,
+    "cpu_pct": 94.5
+  }
+}
