@@ -42,3 +42,16 @@ class MetricOut(BaseModel):
     cpu_pct: float
     mem_pct: float
     health_ok: bool
+
+
+class IncidentSummary(BaseModel):
+    """Summary item returned by GET /api/incidents."""
+
+    id: str
+    title: str
+    status: str
+    service: str
+    opened_at: str
+    resolved_at: str | None = None
+    action: str | None = None
+    result: str | None = None

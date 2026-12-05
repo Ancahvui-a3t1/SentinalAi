@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinelai"
+version = "0.1.0"
+description = "Lightweight monitoring and recovery SDK for SentinelAI"
+requires-python = ">=3.10"
+dependencies = ["httpx", "psutil"]
+
+[tool.setuptools.packages.find]
+include = ["sentinelai*"]

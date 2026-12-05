@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from server.db import get_db
+from server.detector import evaluate_window
 from server.models import Metric
 from server.schemas import IngestMetricResponse, MetricIn, MetricOut
 from server.settings import SENTINEL_API_KEY
@@ -18,10 +19,11 @@ def require_sentinel_key(x_sentinel_key: str | None = Header(default=None)) -> N
 @router.post("/api/ingest/metrics", response_model=IngestMetricResponse)
 def ingest_metrics(
     payload: MetricIn,
+    background_tasks: BackgroundTasks,
     _: None = Depends(require_sentinel_key),
     db: Session = Depends(get_db),
 ):
-    """Store a metric window (idempotently on service+ts) and return M-<id>."""
+    """Store a metric window (idempotently on service+ts) and run the detector."""
     existing = (
         db.query(Metric)
         .filter(Metric.service == payload.service, Metric.ts == payload.ts)
@@ -47,6 +49,7 @@ def ingest_metrics(
     db.add(row)
     db.commit()
     db.refresh(row)
+    evaluate_window(db, row, background_tasks)
     return {"id": f"M-{row.id}"}
 
 

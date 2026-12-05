@@ -1,0 +1,194 @@
+from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy.orm import Session
+
+from server.db import get_db
+from server.detector import reset_detector_state
+from server.incidents import OPEN_STATUSES
+from server.models import Action, AIRun, Alert, Incident, Metric, Timeline
+from server.settings import OPERATOR_TOKEN
+
+router = APIRouter()
+
+
+def require_operator_token(x_operator_token: str | None = Header(default=None)) -> None:
+    """Reject operator actions unless X-Operator-Token matches OPERATOR_TOKEN."""
+    if not OPERATOR_TOKEN or x_operator_token != OPERATOR_TOKEN:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Operator-Token")
+
+
+def _parse_incident_id(raw_id: str) -> int:
+    """Accept either 'INC-1' or '1' and return the integer ID."""
+    cleaned = raw_id.upper().removeprefix("INC-")
+    if not cleaned.isdigit():
+        raise HTTPException(status_code=400, detail="Invalid incident id")
+    return int(cleaned)
+
+
+def _format_incident_summary(db: Session, inc: Incident) -> dict:
+    """Format one incident row for GET /api/incidents and /api/overview."""
+    last_action = (
+        db.query(Action)
+        .filter(Action.incident_id == inc.id)
+        .order_by(Action.id.desc())
+        .first()
+    )
+    action_name = last_action.action if last_action else (inc.ai or {}).get("recommended_action")
+    result = (inc.result_summary or {}).get("result") if inc.result_summary else None
+    return {
+        "id": f"INC-{inc.id}",
+        "title": inc.title,
+        "status": inc.status,
+        "service": inc.service,
+        "opened_at": inc.opened_at,
+        "resolved_at": inc.resolved_at,
+        "action": action_name,
+        "result": result,
+    }
+
+
+@router.get("/api/overview")
+def get_overview(db: Session = Depends(get_db)):
+    """Return current service health cards and open incidents for the dashboard."""
+    service_names = [row[0] for row in db.query(Metric.service).distinct().all()]
+    if "shop-api" not in service_names:
+        service_names.insert(0, "shop-api")
+
+    services = []
+    for name in service_names:
+        latest = (
+            db.query(Metric)
+            .filter(Metric.service == name)
+            .order_by(Metric.id.desc())
+            .first()
+        )
+        open_inc = (
+            db.query(Incident)
+            .filter(Incident.service == name, Incident.status.in_(OPEN_STATUSES))
+            .order_by(Incident.id.desc())
+            .first()
+        )
+        if latest:
+            err_rate = round(latest.error_count / latest.req_count, 4) if latest.req_count > 0 else 0.0
+            if open_inc or not latest.health_ok:
+                status = "critical"
+            elif latest.cpu_pct > 85:
+                status = "warning"
+            else:
+                status = "healthy"
+            services.append(
+                {
+                    "name": name,
+                    "status": status,
+                    "p95_ms": latest.p95_ms,
+                    "error_rate": err_rate,
+                    "cpu_pct": latest.cpu_pct,
+                    "health_ok": latest.health_ok,
+                    "open_incident": f"INC-{open_inc.id}" if open_inc else None,
+                }
+            )
+        else:
+            services.append(
+                {
+                    "name": name,
+                    "status": "healthy",
+                    "p95_ms": 0.0,
+                    "error_rate": 0.0,
+                    "cpu_pct": 0.0,
+                    "health_ok": True,
+                    "open_incident": f"INC-{open_inc.id}" if open_inc else None,
+                }
+            )
+
+    open_incidents = (
+        db.query(Incident)
+        .filter(Incident.status.in_(OPEN_STATUSES))
+        .order_by(Incident.id.desc())
+        .all()
+    )
+    return {
+        "services": services,
+        "open_incidents": [_format_incident_summary(db, inc) for inc in open_incidents],
+    }
+
+
+@router.get("/api/incidents")
+def list_incidents(db: Session = Depends(get_db)):
+    """Return all incidents newest-first."""
+    rows = db.query(Incident).order_by(Incident.id.desc()).all()
+    return [_format_incident_summary(db, inc) for inc in rows]
+
+
+@router.get("/api/incidents/{incident_id}")
+def get_incident(incident_id: str, db: Session = Depends(get_db)):
+    """Return full incident details: alerts, evidence, AI diagnosis, actions, timeline."""
+    num_id = _parse_incident_id(incident_id)
+    inc = db.query(Incident).filter(Incident.id == num_id).first()
+    if not inc:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    alerts = db.query(Alert).filter(Alert.incident_id == inc.id).order_by(Alert.id.asc()).all()
+    actions = db.query(Action).filter(Action.incident_id == inc.id).order_by(Action.id.asc()).all()
+    timeline = db.query(Timeline).filter(Timeline.incident_id == inc.id).order_by(Timeline.id.asc()).all()
+
+    ai_data = inc.ai or {}
+    proposal = None
+    if ai_data.get("recommended_action"):
+        proposal = {
+            "action": ai_data.get("recommended_action"),
+            "risk": ai_data.get("risk", "medium"),
+            "reason": ai_data.get("likely_cause", ""),
+            "verification_plan": ai_data.get("verification_plan", ""),
+        }
+
+    return {
+        "id": f"INC-{inc.id}",
+        "title": inc.title,
+        "service": inc.service,
+        "status": inc.status,
+        "opened_at": inc.opened_at,
+        "resolved_at": inc.resolved_at,
+        "baseline": inc.baseline,
+        "alerts": [
+            {
+                "id": f"A-{a.id}",
+                "ts": a.ts,
+                "rule": a.rule,
+                "service": a.service,
+                "observed": a.observed,
+                "threshold": a.threshold,
+                "window_ids": a.window_ids or [],
+            }
+            for a in alerts
+        ],
+        "evidence": inc.bundle or {"metrics": [], "logs": []},
+        "ai": ai_data if inc.ai else None,
+        "proposal": proposal,
+        "actions": [
+            {
+                "id": act.id,
+                "action": act.action,
+                "status": act.status,
+                "approved_by": act.approved_by,
+                "created_at": act.created_at,
+                "run_at": act.run_at,
+                "detail": act.detail,
+            }
+            for act in actions
+        ],
+        "verification": inc.result_summary or {"before": None, "after": None, "windows_ok": 0, "result": None},
+        "timeline": [{"ts": t.ts, "type": t.type, "text": t.text} for t in timeline],
+    }
+
+
+@router.post("/api/admin/reset")
+def reset_demo(_: None = Depends(require_operator_token), db: Session = Depends(get_db)):
+    """Clear all demo tables and detector state for a clean test run."""
+    db.query(Timeline).delete()
+    db.query(AIRun).delete()
+    db.query(Action).delete()
+    db.query(Alert).delete()
+    db.query(Incident).delete()
+    db.query(Metric).delete()
+    db.commit()
+    reset_detector_state()
+    return {"ok": True, "message": "Demo data reset"}

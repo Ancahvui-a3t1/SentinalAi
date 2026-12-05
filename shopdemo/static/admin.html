@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ShopDemo Presenter Fault Control</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 48px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    .card { background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 24px; }
+    button { padding: 12px 18px; border: 0; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; margin-right: 10px; }
+    .danger { background: #dc2626; color: #fff; }
+    .safe { background: #16a34a; color: #fff; }
+    .status { margin-top: 16px; padding: 10px 12px; border-radius: 6px; background: #f1f5f9; font-weight: 600; }
+    .note { margin-top: 16px; font-size: 13px; color: #475569; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>ShopDemo — Presenter Fault Panel</h2>
+    <p>Triggers a real CPU-burning loop in <code>report-worker</code> (with simulated API latency coupling).</p>
+    <div>
+      <button class="danger" onclick="startFault()">Start runaway worker</button>
+      <button class="safe" onclick="stopFault()">Stop fault</button>
+    </div>
+    <div id="status" class="status">Status: ready</div>
+    <p class="note">Presenter-only page on ShopDemo (port 8001). SentinelAI is not notified when you click this.</p>
+  </div>
+  <script>
+    async function startFault() {
+      const res = await fetch('/admin/fault/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'runaway_worker' })
+      });
+      const data = await res.json();
+      document.getElementById('status').textContent = 'Status: RUNAWAY WORKER ACTIVE (pid ' + data.worker_pid + ')';
+    }
+    async function stopFault() {
+      await fetch('/admin/fault/stop', { method: 'POST' });
+      document.getElementById('status').textContent = 'Status: stopped (healthy)';
+    }
+  </script>
+</body>
+</html>
